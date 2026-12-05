@@ -1,6 +1,6 @@
 module github.com/sanntsu-corporation/sipclient-mcp
 
-go 1.25.0
+go 1.26
 
 require (
 	github.com/emiago/sipgo v0.24.1
@@ -12,8 +12,7 @@ require (
 
 require (
 	github.com/gobwas/httphead v0.1.0 // indirect
-	github.com/gobwas/pool v0.2.1 // indirect
-	github.com/gobwas/ws v1.3.2 // indirect
+	github.com/gobwas/ws v1.5.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/icholy/digest v0.1.22 // indirect
