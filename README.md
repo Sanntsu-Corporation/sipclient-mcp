@@ -18,7 +18,7 @@ Two paths are supported:
   project's GitHub Releases page, verify it against `SHA256SUMS`, unzip it and
   run `sipclient-mcpd` (the proxy ships as `sipclient-proxy`). See
   [Release builds](#release-builds) for the platforms and signing status.
-- **Clone and build.** Needs Go 1.25 or newer.
+- **Clone and build.** Needs Go 1.26 or newer.
 
   ```bash
   git clone https://github.com/Sanntsu-Corporation/sipclient-mcp.git

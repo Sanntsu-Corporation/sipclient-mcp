@@ -64,7 +64,7 @@ Pick the archives. `<VERSION>` is a release tag such as `v0.1.0`.
 Any other platform (for example macOS on Intel): use Path B.
 
 Prerequisites: `curl` or `gh`, and `unzip` (Windows: `Expand-Archive` is built in).
-For Path B also `git`, `make` and Go 1.25 or newer (`go version`). If something is
+For Path B also `git`, `make` and Go 1.26 or newer (`go version`). If something is
 missing, tell the user what and stop.
 
 Find the latest version (either command):

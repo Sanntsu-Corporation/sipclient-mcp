@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. This is a Go project; you need Go 1.25 or newer.
+Thanks for helping. This is a Go project; you need Go 1.26 or newer.
 
 ## Build, test, lint
 
