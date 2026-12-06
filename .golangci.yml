@@ -149,6 +149,18 @@ linters:
         linters:
           - staticcheck
         text: "SA1019: go/parser.ParseDir"
+      # The MCP SDK (>= 1.9.0) deprecates the logging and sampling features at
+      # the protocol level (SEP-2577, protocol 2026-07-28) and states they stay
+      # functional for at least twelve months; it names no replacement API. The
+      # proxy's job is to relay the downstream client's logging/setLevel and the
+      # upstream's log messages unchanged, and to redact sampling content, so
+      # dropping these calls would remove behaviour, not migrate it. Scoped to
+      # internal/proxy, staticcheck and those two deprecation texts only, so any
+      # other deprecated API still fails. Revisit when the SDK removes them.
+      - path: internal/proxy/
+        linters:
+          - staticcheck
+        text: "SA1019: .* is deprecated: the (logging|sampling) feature is deprecated as of protocol version 2026-07-28"
 
 formatters:
   enable:

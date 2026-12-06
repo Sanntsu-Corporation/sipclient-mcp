@@ -450,9 +450,9 @@ func (r *Relay) publish(ctx context.Context, up *sdk.ClientSession) (*sdk.Client
 
 // setUpstreamLevel sends level to up within ctx, which carries the operation's
 // deadline (the handshake timeout). When that deadline ends the call, the SDK
-// first sends notifications/cancelled, which the transport bounds by
-// CloseTimeout: a daemon that answers neither holds the level lock (and a
-// re-open) for at most the handshake timeout plus CloseTimeout.
+// (>= 1.9.0) returns at once and sends notifications/cancelled in the
+// background: a daemon that never answers holds the level lock (and a re-open)
+// for at most the handshake timeout.
 func (r *Relay) setUpstreamLevel(ctx context.Context, up *sdk.ClientSession, level sdk.LoggingLevel) {
 	if err := up.SetLoggingLevel(ctx, &sdk.SetLoggingLevelParams{Level: level}); err != nil {
 		r.log.Warn("upstream refused logging/setLevel")
@@ -665,7 +665,7 @@ func (r *Relay) forward(name string) sdk.ToolHandler {
 				usedAccount = true
 			}
 		}
-		p := &sdk.CallToolParams{Name: name, Meta: req.Params.Meta}
+		p := &sdk.CallToolParams{Name: name, Meta: upstreamMeta(req.Params.Meta)}
 		if len(args) > 0 {
 			p.Arguments = args // RawMessage: values preserved; encoding/json compacts whitespace
 		}
@@ -690,6 +690,26 @@ func (r *Relay) forward(name string) sdk.ToolHandler {
 		}
 		return red, nil
 	}
+}
+
+// upstreamMeta drops the per-request protocol keys the SDK client (>= 1.9.0)
+// injects into every request of a session that negotiated protocol 2026-07-28.
+// They describe the downstream hop only: forwarded, a stateful upstream rejects
+// the call as an unsupported protocol version. The upstream client adds its own.
+// Everything else (progressToken, caller keys) is kept.
+func upstreamMeta(m sdk.Meta) sdk.Meta {
+	var out sdk.Meta
+	for k, v := range m {
+		switch k {
+		case sdk.MetaKeyProtocolVersion, sdk.MetaKeyClientInfo, sdk.MetaKeyClientCapabilities:
+			continue
+		}
+		if out == nil {
+			out = sdk.Meta{}
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // callUpstream sends p on the current session (re-opened first if it was
