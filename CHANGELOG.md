@@ -4,6 +4,46 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The project is
 pre-1.0: minor versions may change behavior and configuration.
 
+## [0.1.2] - 2026-12-06
+
+Security and dependency release. The daemon's SIP behavior and its MCP tool
+surface are unchanged from 0.1.1.
+
+### Security
+
+- Updated `github.com/gobwas/ws` from 1.3.2 to 1.5.0 to fix
+  [GO-2026-6940](https://pkg.go.dev/vuln/GO-2026-6940). It is reachable through
+  `sipgo.Server.ListenAndServe` in the vendored sipgo module. If you build from
+  source, rebuild to pick it up.
+
+### Changed
+
+- **Building from source now needs Go 1.26 or newer** (the `go` directive moved
+  from 1.25 to 1.26 because `gobwas/ws` 1.5.0 requires it). Release archives are
+  built with Go 1.27.4 and need nothing installed.
+- Updated the MCP Go SDK from 1.6.1 to 1.9.0, and `sipclient-proxy` to match.
+  SDK 1.9.0 changed three behaviors the proxy depended on:
+  - It adds protocol-version `_meta` fields to every request. The proxy no
+    longer forwards them upstream, where a stateful server rejects them.
+  - A log message relayed after the proxy re-opens its upstream session was
+    dropped when the client's request carried no log level. It is now delivered.
+  - A timed-out request returns at once instead of waiting for the cancel
+    notification, so a stalled log-level change holds the proxy's level lock for
+    the handshake timeout only.
+- Updated `github.com/icholy/digest` from 0.1.22 to 1.2.1 in the vendored sipgo
+  module (digest authentication).
+- Pinned GitHub Actions `setup-go` to 7.1.0.
+- `THIRD_PARTY_NOTICES.md`: `gobwas/ws` heading updated and the `gobwas/pool`
+  entry removed, since it is no longer a dependency.
+
+### Notes
+
+- The MCP specification deprecates its logging and sampling features (protocol
+  2026-07-28). They keep working in SDK 1.9.0 for at least twelve months, and the
+  proxy still relays `logging/setLevel` and log messages. The linter exclusion
+  for this is scoped to `internal/proxy` and should be revisited when the SDK
+  removes them.
+
 ## [0.1.1] - 2026-11-11
 
 Documentation and test-suite changes only. The daemon and proxy behave as in
@@ -105,5 +145,6 @@ These apply only if you ran an earlier build with a policy file of your own.
   not use is rejected with `invalid_argument` instead of being ignored.
 - **Media-plan steps are bounded** by `limits.max_step_duration_s` (default 180).
 
+[0.1.2]: https://github.com/Sanntsu-Corporation/sipclient-mcp/releases/tag/v0.1.2
 [0.1.1]: https://github.com/Sanntsu-Corporation/sipclient-mcp/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Sanntsu-Corporation/sipclient-mcp/releases/tag/v0.1.0
