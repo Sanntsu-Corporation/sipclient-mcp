@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -546,11 +547,12 @@ func TestDownstreamLevelIsAppliedInsideTheLock(t *testing.T) {
 	}
 }
 
-// Round 2 finding 2: a level replay to a daemon that answers neither the
-// setLevel nor the SDK's notifications/cancelled is bounded by the handshake
-// timeout plus CloseTimeout (not the SDK's own 5 s), and waiting for the level
-// lock gives up with the caller's context and at the operation deadline: a
-// downstream setLevel that gave up leaves no trace.
+// Round 2 finding 2: a level replay to a daemon that never answers the
+// setLevel is bounded by the handshake timeout, and a downstream setLevel that
+// gives up while waiting for the level lock leaves no trace. (SDK >= 1.9.0 returns
+// from a timed-out call at once and sends notifications/cancelled in the
+// background, so CloseTimeout no longer extends the bound; the lock's own
+// give-up rules are pinned directly by TestLockLevelGivesUp.)
 func TestStalledLevelOperationsAreBounded(t *testing.T) {
 	stub := newStub(t, "stub-token", nil)
 	var sets atomic.Int32
@@ -570,7 +572,6 @@ func TestStalledLevelOperationsAreBounded(t *testing.T) {
 	if err := h.cs.SetLoggingLevel(context.Background(), &sdk.SetLoggingLevelParams{Level: "info"}); err != nil {
 		t.Fatal(err)
 	}
-	stub.stallCancel.Store(true)
 	stub.expire()
 	start := time.Now()
 	callDone := make(chan *sdk.CallToolResult, 1)
@@ -582,17 +583,16 @@ func TestStalledLevelOperationsAreBounded(t *testing.T) {
 	}()
 	waitFor(t, entered, "the level replay to the new session")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	_ = h.cs.SetLoggingLevel(ctx, &sdk.SetLoggingLevelParams{Level: "error"}) // gives up while waiting
-	cancel()
-	if err := h.cs.SetLoggingLevel(context.Background(), &sdk.SetLoggingLevelParams{Level: "debug"}); err == nil {
-		t.Fatal("a setLevel still waiting for the lock at the operation deadline must fail")
+	if err := h.cs.SetLoggingLevel(ctx, &sdk.SetLoggingLevelParams{Level: "error"}); err == nil { // the replay holds the lock past its deadline
+		t.Fatal("a setLevel waiting for the lock past the caller's deadline must fail")
 	}
+	cancel()
 	res := <-callDone
 	if res == nil || res.IsError {
 		t.Fatalf("the call must go on after the bounded replay: %v", res)
 	}
-	if d := time.Since(start); d > 2500*time.Millisecond {
-		t.Fatalf("the stalled replay held the re-open for %v; want about ConnectTimeout + CloseTimeout", d)
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("the stalled replay held the re-open for %v; want about ConnectTimeout", d)
 	}
 	if stored := storedLevel(t, h.r); stored != "info" {
 		t.Fatalf("stored level %q: setLevels that gave up must leave no trace", stored)
@@ -600,11 +600,14 @@ func TestStalledLevelOperationsAreBounded(t *testing.T) {
 }
 
 // Round 2 finding 2: a re-open that waits for the level lock behind a stalled
-// downstream setLevel gives up at its operation deadline (the handshake
-// timeout) instead of waiting for the holder: the call gets the lost-session
-// error. A 503 marks the session lost without breaking its connection, so the
-// stalled setLevel on it keeps the lock (a 404 would fail it at once).
-func TestReopenGivesUpWaitingForAStalledLevelChange(t *testing.T) {
+// downstream setLevel waits at most the handshake timeout for it: the holder is
+// bounded by the same timeout, so the re-open then gets the lock and the call
+// succeeds on the new session. (SDK < 1.9.0 held the lock on past the timeout until
+// notifications/cancelled was delivered, and the re-open gave up instead; the
+// give-up itself is pinned by TestLockLevelGivesUp.) A 503 marks the session lost
+// without breaking its connection, so the stalled setLevel on it keeps the lock
+// (a 404 would fail it at once).
+func TestReopenWaitsOnlyAsLongAsAStalledLevelChangeHoldsTheLock(t *testing.T) {
 	stub := newStub(t, "stub-token", nil)
 	var sets atomic.Int32
 	entered, hold := make(chan struct{}), make(chan struct{})
@@ -620,7 +623,6 @@ func TestReopenGivesUpWaitingForAStalledLevelChange(t *testing.T) {
 	h := startRelayOpts(t, stub.daemon(), writeCfg(t, stub.HS.URL, stub.Token, relayAccounts()),
 		Options{ConnectTimeout: 300 * time.Millisecond, CloseTimeout: time.Second})
 	t.Cleanup(func() { close(hold) }) // registered after startRelay, so it runs first
-	stub.stallCancel.Store(true)      // the holder keeps the lock for 300 ms + 1 s
 	setDone := make(chan struct{})
 	go func() {
 		_ = h.cs.SetLoggingLevel(context.Background(), &sdk.SetLoggingLevelParams{Level: "info"})
@@ -631,9 +633,13 @@ func TestReopenGivesUpWaitingForAStalledLevelChange(t *testing.T) {
 	if res := h.call(t, "noargs", ""); !res.IsError {
 		t.Fatalf("premise: the 503 marks the session lost: %q", text(res))
 	}
-	res := h.call(t, "noargs", "") // re-opens
-	if out := text(res); !res.IsError || !strings.Contains(out, "log-level change is still in progress") {
-		t.Fatalf("the re-open must give up waiting for the level lock: IsError=%v %q", res.IsError, out)
+	start := time.Now()
+	res := h.call(t, "noargs", "") // re-opens: waits for the lock, which the stalled holder frees at its 300 ms deadline
+	if out := text(res); res.IsError || out != "ok" {
+		t.Fatalf("the re-open must get the lock once the holder's deadline has passed: IsError=%v %q", res.IsError, out)
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("the re-open waited %v behind the stalled setLevel; want about ConnectTimeout", d)
 	}
 	waitFor(t, setDone, "the stalled downstream setLevel to end")
 }
@@ -678,4 +684,40 @@ func TestCancelledPublishNeverTakesAFreeLock(t *testing.T) {
 			t.Fatalf("err %v: a cancelled publish must fail, install nothing and leave the lock free", err)
 		}
 	}
+}
+
+// The level lock's give-up rules, directly (no SDK timing): a waiter gives up
+// with its own deadline or when its caller cancels, and a caller that has already
+// given up never ends up holding the lock.
+func TestLockLevelGivesUp(t *testing.T) {
+	var b bridgeState
+	b.prepare()
+	if err := b.lockLevel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stop()
+	if err := b.lockLevel(deadline); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiting past the deadline: got %v, want DeadlineExceeded", err)
+	}
+
+	caller, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if err := b.lockLevel(caller); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the caller cancelling while it waits: got %v, want Canceled", err)
+	}
+
+	b.unlockLevel()
+	gone, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if err := b.lockLevel(gone); err == nil {
+		t.Fatal("a caller that has already given up must not get the lock")
+	}
+	free, release := context.WithTimeout(context.Background(), time.Second)
+	defer release()
+	if err := b.lockLevel(free); err != nil {
+		t.Fatalf("the lock must be free after the failed attempts: %v", err)
+	}
+	b.unlockLevel()
 }

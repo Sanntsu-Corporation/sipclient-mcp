@@ -224,7 +224,7 @@ func (r *Relay) relayProgress(ctx context.Context, p *sdk.ProgressNotificationPa
 // relayLog forwards an upstream log message; the SDK sends it only if the
 // downstream client set a level (see logLevelMiddleware). Like progress, a log
 // message may arrive after the result of the call that caused it.
-func (r *Relay) relayLog(ctx context.Context, p *sdk.LoggingMessageParams) {
+func (r *Relay) relayLog(_ context.Context, p *sdk.LoggingMessageParams) {
 	ss := r.bridge.ss.Load()
 	if ss == nil || p == nil {
 		return
@@ -239,7 +239,11 @@ func (r *Relay) relayLog(ctx context.Context, p *sdk.LoggingMessageParams) {
 	}
 	cp := *p
 	cp.Data, cp.Meta, cp.Logger = data, meta, r.secrets.scrub(p.Logger)
-	_ = ss.Log(ctx, &cp)
+	// Not ctx: SDK >= 1.9.0 lets a per-request log level carried by the context
+	// override the session level, and ctx here descends from a downstream call, so
+	// a request that sets none would silently drop the message. A relayed log
+	// belongs to no downstream request: the downstream session's level decides.
+	_ = ss.Log(context.Background(), &cp) //nolint:contextcheck // deliberately not the handler's ctx: see the comment above.
 }
 
 // logLevelMiddleware passes the downstream client's logging/setLevel on to the
